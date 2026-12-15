@@ -30,7 +30,7 @@ pub fn extract_urls(input: &str) -> Vec<String> {
         }
     }
     // bare well-known hosts without scheme
-    for c in re(r#"(?i)(?:^|[\s(\[<"'])((?:www\.)?(?:mega\.nz|pixeldrain\.com|gofile\.io|mediafire\.com|1fichier\.com|drive\.google\.com|youtu\.be|youtube\.com|dropbox\.com|github\.com|archive\.org)/[^\s<>"'`]+)"#).captures_iter(&text) {
+    for c in re(r#"(?i)(?:^|[\s(\[<"'])((?:www\.)?(?:mega\.nz|pixeldrain\.com|gofile\.io|mediafire\.com|1fichier\.com|fuckingfast\.co|drive\.google\.com|youtu\.be|youtube\.com|dropbox\.com|github\.com|archive\.org)/[^\s<>"'`]+)"#).captures_iter(&text) {
         let u = format!("https://{}", trim_trailing(&c[1]));
         if !out.iter().any(|o| o.contains(&c[1])) && seen.insert(u.clone()) {
             out.push(u);
@@ -486,11 +486,12 @@ mod tests {
     use super::*;
     #[test]
     fn urls() {
-        let u = extract_urls("see https://a.com/x.zip, and (https://en.wikipedia.org/wiki/Foo_(bar)) hxxp://b.org/y mega.nz/file/abc#k");
+        let u = extract_urls("see https://a.com/x.zip, and (https://en.wikipedia.org/wiki/Foo_(bar)) hxxp://b.org/y mega.nz/file/abc#k fuckingfast.co/pz8s3hqei9jc#game.rar");
         assert!(u.contains(&"https://a.com/x.zip".to_string()));
         assert!(u.contains(&"https://en.wikipedia.org/wiki/Foo_(bar)".to_string()));
         assert!(u.contains(&"http://b.org/y".to_string()));
         assert!(u.iter().any(|x| x == "https://mega.nz/file/abc#k"));
+        assert!(u.contains(&"https://fuckingfast.co/pz8s3hqei9jc#game.rar".to_string()));
     }
     #[test]
     fn curl_paste() {

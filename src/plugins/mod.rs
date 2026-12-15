@@ -10,6 +10,7 @@
 
 pub mod cloud;
 pub mod debrid;
+pub mod fuckingfast;
 pub mod generic;
 pub mod gofile;
 pub mod mediafire;
@@ -369,6 +370,7 @@ impl Registry {
         plugins.extend(cloud::all());
         plugins.extend(mega::all());
         plugins.extend(onefichier::all());
+        plugins.extend(fuckingfast::all());
         plugins.extend(ytdlp::all());
         plugins.extend(debrid::all());
         plugins.extend(templates::builtin());

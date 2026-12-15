@@ -468,7 +468,8 @@ impl Core {
         self.with_link(id, |l| l.status = Status::Checking);
         let props = Arc::new(Mutex::new(l.props.clone()));
         let cancel = CancellationToken::new();
-        let mut ctx = self.make_ctx(&l.url, Some(id.to_string()), props.clone(), l.passwords.clone(), None, cancel.clone());
+        let direct = self.pick_account(&l, Some(&plugin));
+        let mut ctx = self.make_ctx(&l.url, Some(id.to_string()), props.clone(), l.passwords.clone(), direct.map(|d| d.1), cancel.clone());
         ctx.name = l.name.clone();
         let res = tokio::time::timeout(Duration::from_secs(90), plugin.check(&mut ctx)).await;
         cancel.cancel();
