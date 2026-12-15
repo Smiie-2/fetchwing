@@ -11,6 +11,7 @@
 pub mod cloud;
 pub mod debrid;
 pub mod fuckingfast;
+pub(crate) mod fuckingfast_browser;
 pub mod generic;
 pub mod gofile;
 pub mod mediafire;

@@ -176,6 +176,7 @@ fn main() {
     let opts = eframe::NativeOptions { viewport: vp, persist_window: true, ..Default::default() };
     let handle = rt.handle().clone();
     let core2 = core.clone();
+    plugins::fuckingfast_browser::DESKTOP.store(true, std::sync::atomic::Ordering::Relaxed);
     let res = eframe::run_native("Fetchwing", opts, Box::new(move |cc| Ok(Box::new(gui::App::new(cc, core2, handle, api_url)))));
     if let Err(e) = res {
         crate::log::error("gui", &format!("window failed: {e} - continuing headless; open the web UI instead"));
@@ -216,4 +217,3 @@ fn spawn_clipboard_watch(core: Arc<core::Core>, rt: tokio::runtime::Handle) {
         }
     }).ok();
 }
-

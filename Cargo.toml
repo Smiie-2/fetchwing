@@ -9,6 +9,7 @@ license = "GPL-3.0-or-later"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 futures-util = "0.3"
+tokio-tungstenite = "0.28"
 async-trait = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json", "cookies", "socks", "gzip", "brotli", "http2"] }
 serde = { version = "1", features = ["derive"] }
@@ -40,6 +41,9 @@ egui_extras = { version = "0.31", features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 arboard = "3"
 fs2 = "0.4"
+bs58 = "0.5"
+flate2 = "1"
+ring = "0.17"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

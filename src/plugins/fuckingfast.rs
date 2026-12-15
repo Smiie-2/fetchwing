@@ -41,8 +41,79 @@ pub fn all() -> Vec<P> {
             max_conns: Some(8),
             ..Default::default()
         })
-        .desc("FuckingFast file hoster (HTMX /f/{id}/go and direct link extraction)."),
-    })]
+        .desc("FuckingFast direct links with automatic browser extraction for Turnstile-protected pages."),
+    }), Arc::new(FitGirl(Meta::crawler(
+        "fitgirl-ff", "FitGirl FuckingFast links", &["fitgirl-repacks.site", "paste.fitgirl-repacks.site"],
+        &[r"(?i)^https?://(?:www\.)?fitgirl-repacks\.site/[^/?#]+/?(?:[?#].*)?$", PASTE],
+    )))]
+}
+
+const PASTE: &str = r"(?i)^https?://paste\.fitgirl-repacks\.site/\?(?:pasteid=)?([0-9a-f]+)#([a-z0-9]{32,44})$";
+struct FitGirl(Meta);
+
+fn decrypt_paste(data: &Value, key: &str) -> Option<String> {
+    use aes_gcm::{aead::{Aead, Payload, consts::U16}, AesGcm, KeyInit};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::Read;
+    let secret: [u8; 32] = bs58::decode(key).into_vec().ok()?.try_into().ok()?;
+    let aad = &data["adata"];
+    let params = &aad[0];
+    let rounds = u32::try_from(params[2].as_u64()?).ok()?;
+    if rounds > 1_000_000 || params[3] != 256 || params[4] != 128 || params[5] != "aes" || params[6] != "gcm" {
+        return None;
+    }
+    let iv: [u8; 16] = STANDARD.decode(params[0].as_str()?).ok()?.try_into().ok()?;
+    let salt = STANDARD.decode(params[1].as_str()?).ok()?;
+    let ct = STANDARD.decode(data["ct"].as_str()?).ok()?;
+    let mut derived = [0; 32];
+    ring::pbkdf2::derive(ring::pbkdf2::PBKDF2_HMAC_SHA256, rounds.try_into().ok()?, &salt, &secret, &mut derived);
+    let cipher = AesGcm::<aes::Aes256, U16>::new_from_slice(&derived).ok()?;
+    let plain = cipher.decrypt(&iv.into(), Payload { msg: &ct, aad: aad.to_string().as_bytes() }).ok()?;
+    let read = |r: &mut dyn Read| {
+        let mut bytes = vec![];
+        r.take(8 * 1024 * 1024).read_to_end(&mut bytes).ok()?;
+        serde_json::from_slice::<Value>(&bytes).ok()
+    };
+    let payload = match params[7].as_str()? {
+        "none" => serde_json::from_slice(&plain).ok()?,
+        "zlib" => read(&mut flate2::read::DeflateDecoder::new(&plain[..]))
+            .or_else(|| read(&mut flate2::read::ZlibDecoder::new(&plain[..])))?,
+        _ => return None,
+    };
+    j_str(&payload, "paste")
+}
+
+#[async_trait]
+impl Plugin for FitGirl {
+    fn meta(&self) -> &Meta { &self.0 }
+
+    async fn crawl(&self, ctx: &mut Ctx) -> PResult<CrawlResult> {
+        let url = ctx.url.clone();
+        let paste = crate::util::http::re(PASTE);
+        let text = if let Some(c) = paste.captures(&url) {
+            let api = format!("https://paste.fitgirl-repacks.site/?{}", &c[1]);
+            let page = ctx.get_h(&api, vec![("accept", "application/json".into()), ("x-requested-with", "JSONHttpRequest".into())]).await?;
+            let data = serde_json::from_str(&page.text).map_err(|_| defect("FitGirl paste API did not return JSON"))?;
+            decrypt_paste(&data, &c[2]).ok_or_else(|| defect("Cannot decrypt FitGirl paste. Check the key after #."))?
+        } else {
+            ctx.page(&url).await?.text
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut items = vec![];
+        for link in crate::crawler::extract_urls(&text) {
+            if let Some(id) = file_id(&link) {
+                if seen.insert(id) {
+                    let mut item = CrawledItem::url(&link);
+                    item.name = fragment_name(&link);
+                    items.push(item);
+                }
+            } else if valid_direct_url(&link) || (!paste.is_match(&url) && paste.is_match(&link)) {
+                items.push(CrawledItem::url(link));
+            }
+        }
+        if items.is_empty() { return Err(defect("No FuckingFast links found")); }
+        Ok(CrawlResult { items, ..Default::default() })
+    }
 }
 
 struct FuckingFast {
@@ -169,7 +240,7 @@ fn rate_limit_wait_ms(p: &Page) -> Option<u64> {
     None
 }
 
-fn check_errors(p: &Page) -> PResult<()> {
+pub(super) fn check_errors(p: &Page) -> PResult<()> {
     if is_offline(p) {
         return Err(offline("File not found or deleted"));
     }
@@ -207,7 +278,7 @@ fn parse_info(p: &Page, orig_url: &str) -> (Option<String>, Option<i64>) {
     (name, size)
 }
 
-fn resolve_relative(base: &str, raw: &str) -> String {
+pub(super) fn resolve_relative(base: &str, raw: &str) -> String {
     let decoded = decode_entities(raw.trim());
     url::Url::parse(base)
         .and_then(|b| b.join(&decoded))
@@ -226,7 +297,20 @@ fn parse_hx_post(p: &Page, id: &str) -> String {
     resolve_relative(&p.url, ep)
 }
 
-fn extract_direct_url(p: &Page) -> Option<String> {
+pub(super) fn valid_direct_url(raw: &str) -> bool {
+    url::Url::parse(raw).is_ok_and(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && u.host_str().is_some_and(|h| h == "fuckingfast.co" || h.ends_with(".fuckingfast.co"))
+            && u.path().starts_with("/dl/")
+            && u.username().is_empty() && u.password().is_none()
+    })
+}
+
+pub(super) fn extract_direct_url(p: &Page) -> Option<String> {
+    extract_direct_candidate(p).filter(|s| valid_direct_url(s))
+}
+
+fn extract_direct_candidate(p: &Page) -> Option<String> {
     if let Some(redir) = p.header("hx-redirect").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         return Some(resolve_relative(&p.url, &redir));
     }
@@ -333,6 +417,12 @@ impl Plugin for FuckingFast {
         if is_offline(&p) {
             return Ok(Some(LinkInfo::offline()));
         }
+        if is_cloudflare_challenge(&p) {
+            let mut info = LinkInfo::unknown();
+            info.name = fragment_name(&ctx.url);
+            info.canonical = Some(canonical(&id));
+            return Ok(Some(info));
+        }
         check_errors(&p)?;
         let (name, size) = parse_info(&p, &ctx.url);
         let mut li = LinkInfo::online(name, size);
@@ -342,16 +432,29 @@ impl Plugin for FuckingFast {
 
     async fn resolve(&self, ctx: &mut Ctx) -> PResult<Resolution> {
         let id = file_id(&ctx.url).ok_or_else(|| offline("bad url"))?;
-        let forward_headers = apply_session(ctx);
+        let mut forward_headers = apply_session(ctx);
         let page_url = canonical(&id);
-        let page = ctx.page(&page_url).await?;
-        check_errors(&page)?;
-        let (name, size) = parse_info(&page, &ctx.url);
+        let mut page = ctx.page(&page_url).await?;
+        let needs_browser = is_cloudflare_challenge(&page)
+            || page.has(r"(?i)data-sitekey\s*=|challenges\.cloudflare\.com/turnstile");
+        let browser_direct = if needs_browser {
+            let (verified, direct, headers) = super::fuckingfast_browser::resolve(ctx, &page_url).await?;
+            page = verified;
+            forward_headers = headers;
+            Some(direct)
+        } else {
+            check_errors(&page)?;
+            None
+        };
 
-        let dl = if let Some(direct) = extract_direct_url(&page) {
+        let dl = if let Some(direct) = browser_direct.or_else(|| extract_direct_url(&page)) {
             direct
         } else {
             let go_url = parse_hx_post(&page, &id);
+            let expected = format!("https://fuckingfast.co/f/{id}/go");
+            if go_url != expected {
+                return Err(defect("FuckingFast: unexpected download endpoint"));
+            }
             ctx.cancelled()?;
             // Must use post_form with no_follow=true so a 3xx redirect is not followed into memory.
             let resp = ctx
@@ -372,16 +475,20 @@ impl Plugin for FuckingFast {
                     },
                 )
                 .await?;
-            check_errors(&resp)?;
-            extract_direct_url(&resp).ok_or_else(|| {
-                if let Some(flash) = flash_message(&resp) {
-                    defect(&format!("FuckingFast: no download link ({flash})"))
-                } else {
-                    defect("FuckingFast: no download link found")
-                }
-            })?
+            if !is_cloudflare_challenge(&resp) {
+                check_errors(&resp)?;
+            }
+            if let Some(direct) = extract_direct_url(&resp) {
+                direct
+            } else {
+                let (verified, direct, headers) = super::fuckingfast_browser::resolve(ctx, &page_url).await?;
+                page = verified;
+                forward_headers = headers;
+                direct
+            }
         };
 
+        let (name, size) = parse_info(&page, &ctx.url);
         let mut req = DirectRequest::get(dl).html_guard().header("referer", &page.url);
         for (k, v) in forward_headers {
             req = req.header(&k, v);
@@ -446,6 +553,29 @@ mod tests {
             headers.insert(HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
         }
         Page { url: url.into(), status, headers, text: text.into() }
+    }
+
+    #[test]
+    fn fitgirl_routing_and_authenticated_paste() {
+        use aes_gcm::{aead::{Aead, Payload, consts::U16}, AesGcm, KeyInit};
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let key = bs58::encode([7u8; 32]).into_string();
+        let reg = Registry::new(None);
+        for url in ["https://fitgirl-repacks.site/example/".to_owned(), format!("https://paste.fitgirl-repacks.site/?abcd1234#{key}")] {
+            assert_eq!(reg.find_crawler(&url).unwrap().meta().id, "fitgirl-ff");
+        }
+        let aad = serde_json::json!([[STANDARD.encode([1u8;16]), STANDARD.encode([2u8;8]), 10, 256, 128, "aes", "gcm", "none"], "plaintext", 0, 0]);
+        let mut derived = [0; 32];
+        ring::pbkdf2::derive(ring::pbkdf2::PBKDF2_HMAC_SHA256, 10u32.try_into().unwrap(), &[2;8], &[7;32], &mut derived);
+        let cipher = AesGcm::<aes::Aes256, U16>::new_from_slice(&derived).unwrap();
+        let encrypted = cipher.encrypt(&[1u8;16].into(), Payload {
+            msg: br#"{"paste":"https://fuckingfast.co/abc123"}"#,
+            aad: aad.to_string().as_bytes(),
+        }).unwrap();
+        let mut data = serde_json::json!({"adata":aad, "ct":STANDARD.encode(encrypted)});
+        assert_eq!(decrypt_paste(&data, &key).as_deref(), Some("https://fuckingfast.co/abc123"));
+        data["adata"][2] = Value::from(1);
+        assert!(decrypt_paste(&data, &key).is_none());
     }
 
     #[test]
@@ -552,6 +682,15 @@ mod tests {
 
         let flash = make_page("https://fuckingfast.co/f/pz8s3hqei9jc/go", 400, &[], r#"<div id="flash-message">  <span>Download expired</span> </div>"#);
         assert_eq!(flash_message(&flash).as_deref(), Some("Download expired"));
+    }
+
+    #[test]
+    fn rejects_redirects_to_challenges_and_other_hosts() {
+        for target in ["https://fuckingfast.co/login", "https://other.example/dl/file", "javascript:alert(1)", "https://fuckingfast.co.evil.example/dl/file"] {
+            let p = make_page("https://fuckingfast.co/f/abc123456/go", 200, &[("hx-redirect", target)], "");
+            assert!(extract_direct_url(&p).is_none(), "accepted {target}");
+        }
+        assert!(valid_direct_url("https://dl.fuckingfast.co/dl/token/file.rar?signature=a&expires=123"));
     }
 
     #[test]

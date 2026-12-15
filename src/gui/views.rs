@@ -23,11 +23,32 @@ impl App {
         let p = self.pal.clone();
         widgets::view_title(ui, I::SHIELD_CHECK, "Captchas", "They never pop up over your games or videos - they wait here. A solver service (Settings → Captcha) can handle them automatically.", &p);
         let jobs = self.core.captcha.list();
-        if jobs.is_empty() {
+        use crate::plugins::fuckingfast_browser::JOBS;
+        if jobs.is_empty() && JOBS.lock().is_empty() {
             widgets::empty_state(ui, I::SHIELD_CHECK, "All clear", "No captcha needs your attention right now.", &p);
             return;
         }
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for job in JOBS.lock().values_mut() {
+                ui.label("FuckingFast · Complete verification below to resume extraction.");
+                if let Some(frame) = job.frame.take() {
+                    if let Some(t) = &mut job.texture {
+                        t.set(frame, Default::default());
+                    } else {
+                        job.texture = Some(ui.ctx().load_texture("verification", frame, Default::default()));
+                    }
+                }
+                if let Some(t) = &job.texture {
+                    let width = ui.available_width().min(800.0);
+                    let response = ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::new(width, width * 0.875)).sense(Sense::click()));
+                    if response.clicked() {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            let point = (pos - response.rect.min) * (800.0 / width);
+                            job.click = Some((point.x, point.y));
+                        }
+                    }
+                }
+            }
             for (n, j) in jobs.iter().enumerate() {
                 widgets::card(ui, &p, |ui| {
                     let total = (j.expires_at - j.created_at).max(1) as f32;

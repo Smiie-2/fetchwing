@@ -108,6 +108,7 @@ On a server, run `./fetchwing --headless` instead.
 | You want to… | Do this |
 |---|---|
 | Add links | Copy them anywhere, then press **Ctrl+V** in Fetchwing. Or click **Add links**. |
+| Download from FuckingFast | Paste the share URLs and start them. Fetchwing extracts the direct links automatically. Protected pages use installed Chrome, Brave, or Edge in the background. Complete any interactive check in **Captchas**. Downloading resumes automatically. |
 | Grab a link a site only reveals when you click | Open DevTools → Network, click the site's download button, right-click the request → **Copy as cURL**, then press Ctrl+V in Fetchwing. Cookies, Referer and User-Agent are replayed. |
 | Review links before downloading | Turn on "Review in the Inbox first". Links wait in the **Inbox** until you press **Start**. |
 | Unlock premium-only hosters | **Accounts** → connect your debrid service with its API token. |

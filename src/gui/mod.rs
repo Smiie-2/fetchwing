@@ -499,7 +499,7 @@ impl App {
     fn sidebar(&mut self, ctx: &egui::Context) {
         let p = self.pal.clone();
         let st = self.core.stats();
-        let caps = self.core.captcha.list().len();
+        let caps = self.core.captcha.list().len() + crate::plugins::fuckingfast_browser::JOBS.lock().len();
         egui::SidePanel::left("nav").exact_width(236.0).resizable(false).show_separator_line(false)
             .frame(egui::Frame::new().fill(p.sidebar).inner_margin(egui::Margin { left: 14, right: 14, top: 16, bottom: 14 }).stroke(Stroke::new(1.0, p.line_soft)))
             .show(ctx, |ui| {
